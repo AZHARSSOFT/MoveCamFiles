@@ -2,9 +2,20 @@
 $startTime = Get-Date
 
 $location = "G:\MIJIA_RECORD_VIDEO\"
+$Year = "2026"
+$destlocation = "E:\SriniC\Home-Cam\Tulip-B504\Y-"+$Year+"\"
+
+if (-not (Test-Path -Path $location -PathType Container)) {
+    Write-Error "Source folder does not exist: $location"
+    exit 1
+}
+
+if (-not (Test-Path -Path $destlocation -PathType Container)) {
+    Write-Error "Destination folder does not exist: $destlocation"
+    exit 1
+}
 
 $cryptedFolders = Get-ChildItem -Path $location
-$Year = "2026"
 foreach ($folder in $cryptedFolders) {
     if($folder.Name -like $Year+"*")
     {
