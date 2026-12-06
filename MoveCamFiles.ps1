@@ -96,5 +96,5 @@ $elapsed = $endTime - $startTime
 Write-Host ("Move Started at " + $startTime.ToString("HH:mm:ss") +
             ", Completed at " + $endTime.ToString("HH:mm:ss") +
             ", Duration: " + $elapsed.ToString() +
-            ", press any key to stop debugging")
+            ", press Enter to stop debugging")
 Read-Host
