@@ -16,6 +16,7 @@ if (-not (Test-Path -Path $destlocation -PathType Container)) {
 }
 
 $cryptedFolders = Get-ChildItem -Path $location
+$failedFolders = @()
 foreach ($folder in $cryptedFolders) {
     if($folder.Name -like $Year+"*")
     {
@@ -67,25 +68,54 @@ foreach ($folder in $cryptedFolders) {
         {       
             $destMonth = "Dec-"+$Year 
         }  
-        $destlocation = "E:\SriniC\Home-Cam\Tulip-B504\Y-"+$Year+"\"
-        Write-Host $destlocation
-        Write-Host $destMonth
-        $newfolderName = $destlocation + $destMonth
-        Write-Host $newfolderName
-        if (Test-Path -Path $newfolderName) {         
-            Write-Host "Folder $newfolderName already exists, moving to existing folder"
+        $monthDestination = Join-Path -Path $destlocation -ChildPath $destMonth
+        $sourceLocation = Join-Path -Path $location -ChildPath $folder.Name
+        $targetFolder = Join-Path -Path $monthDestination -ChildPath $folder.Name
+
+        if (Test-Path -LiteralPath $targetFolder) {
+            $reason = "Destination path already exists; skipped"
+            Write-Warning "Skipping '$sourceLocation': '$targetFolder' already exists."
+            $failedFolders += [pscustomobject]@{
+                Folder      = $folder.Name
+                Source      = $sourceLocation
+                Destination = $targetFolder
+                Reason      = $reason
+            }
+            continue
         }
-        else {
-            New-Item -Path $destlocation -Name $destMonth -ItemType "directory"
+
+        Write-Host "$sourceLocation Started Moving to $monthDestination"
+        try {
+            if (-not (Test-Path -LiteralPath $monthDestination -PathType Container)) {
+                New-Item -Path $destlocation -Name $destMonth -ItemType "directory" -ErrorAction Stop | Out-Null
+            }
+
+            Move-Item -LiteralPath $sourceLocation -Destination $monthDestination -ErrorAction Stop
+            Write-Host "$sourceLocation Completed Moving to $monthDestination"
         }
-        $destlocation = $destlocation + $destMonth + "\"
-        $sourcelocation = $location + $folder.Name
-        Write-Host "$sourcelocation Started Moving to $destlocation"
-        Move-Item -Path $sourcelocation -Destination $destlocation
-        Write-Host "$sourcelocation Completed Moving to $destlocation"
+        catch {
+            $reason = $_.Exception.Message
+            Write-Warning "Failed to move '$sourceLocation' to '$monthDestination': $reason"
+            $failedFolders += [pscustomobject]@{
+                Folder      = $folder.Name
+                Source      = $sourceLocation
+                Destination = $targetFolder
+                Reason      = $reason
+            }
+        }
         Write-Host " "
     }
 	
+}
+
+if ($failedFolders.Count -gt 0) {
+    Write-Host "Folders not moved ($($failedFolders.Count)):"
+    foreach ($failedFolder in $failedFolders) {
+        Write-Host " - $($failedFolder.Folder): $($failedFolder.Reason)"
+    }
+}
+else {
+    Write-Host "All matching folders were moved successfully."
 }
 
 # Capture end time
