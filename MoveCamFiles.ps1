@@ -39,15 +39,7 @@ foreach ($folder in $cryptedFolders) {
     }
 }
 
-$requiredYearDestinations = @($foldersToMove | ForEach-Object { $_.YearDestination } | Sort-Object -Unique)
-foreach ($yearDestination in $requiredYearDestinations) {
-    if (-not (Test-Path -LiteralPath $yearDestination -PathType Container)) {
-        Write-Error "Destination folder does not exist: $yearDestination"
-        exit 1
-    }
-}
-
-$failedFolders = @()
+$notMoved = New-Object 'System.Collections.Generic.List[object]'
 foreach ($move in $foldersToMove) {
     $folder = $move.Folder
     $yearDestination = $move.YearDestination
@@ -55,48 +47,80 @@ foreach ($move in $foldersToMove) {
     $sourceLocation = Join-Path -Path $location -ChildPath $folder.Name
     $targetFolder = Join-Path -Path $monthDestination -ChildPath $folder.Name
 
-    if (Test-Path -LiteralPath $targetFolder) {
-        $reason = "Destination path already exists; skipped"
-        Write-Warning "Skipping '$sourceLocation': '$targetFolder' already exists."
-        $failedFolders += [pscustomobject]@{
-            Folder      = $folder.Name
-            Source      = $sourceLocation
-            Destination = $targetFolder
-            Reason      = $reason
-        }
-        continue
-    }
-
-    Write-Host "$sourceLocation Started Moving to $monthDestination"
     try {
+        if (-not (Test-Path -LiteralPath $yearDestination -PathType Container)) {
+            $yearName = Split-Path -Path $yearDestination -Leaf
+            New-Item -Path $destinationRoot -Name $yearName -ItemType "directory" -ErrorAction Stop | Out-Null
+        }
+
         if (-not (Test-Path -LiteralPath $monthDestination -PathType Container)) {
             $monthName = Split-Path -Path $monthDestination -Leaf
             New-Item -Path $yearDestination -Name $monthName -ItemType "directory" -ErrorAction Stop | Out-Null
         }
 
-        Move-Item -LiteralPath $sourceLocation -Destination $monthDestination -ErrorAction Stop
-        Write-Host "$sourceLocation Completed Moving to $monthDestination"
+        if (Test-Path -LiteralPath $targetFolder) {
+            if (-not (Test-Path -LiteralPath $targetFolder -PathType Container)) {
+                $reason = "Destination path exists and is not a folder"
+                Write-Warning "Cannot resume '$sourceLocation': '$targetFolder' is not a folder."
+                $null = $notMoved.Add([pscustomobject]@{ Path = $sourceLocation; Reason = $reason })
+                continue
+            }
+            Write-Host "Resuming '$sourceLocation' into existing folder '$targetFolder'."
+        }
+        else {
+            New-Item -Path $monthDestination -Name $folder.Name -ItemType "directory" -ErrorAction Stop | Out-Null
+        }
+
+        $sourceFiles = @(Get-ChildItem -LiteralPath $sourceLocation -File -Recurse -Force -ErrorAction Stop)
+        foreach ($sourceFile in $sourceFiles) {
+            $relativePath = $sourceFile.FullName.Substring($sourceLocation.Length + 1)
+            $targetFile = Join-Path -Path $targetFolder -ChildPath $relativePath
+
+            try {
+                if (Test-Path -LiteralPath $targetFile) {
+                    $reason = "Destination file already exists; skipped"
+                    Write-Warning "Skipping '$($sourceFile.FullName)': '$targetFile' already exists."
+                    $null = $notMoved.Add([pscustomobject]@{ Path = $sourceFile.FullName; Reason = $reason })
+                    continue
+                }
+
+                $targetDirectory = Split-Path -Path $targetFile -Parent
+                if (-not (Test-Path -LiteralPath $targetDirectory -PathType Container)) {
+                    New-Item -Path $targetDirectory -ItemType "directory" -Force -ErrorAction Stop | Out-Null
+                }
+
+                Move-Item -LiteralPath $sourceFile.FullName -Destination $targetFile -ErrorAction Stop
+            }
+            catch {
+                $reason = $_.Exception.Message
+                Write-Warning "Failed to move '$($sourceFile.FullName)' to '$targetFile': $reason"
+                $null = $notMoved.Add([pscustomobject]@{ Path = $sourceFile.FullName; Reason = $reason })
+            }
+        }
+
+        $remainingFiles = @(Get-ChildItem -LiteralPath $sourceLocation -File -Recurse -Force -ErrorAction Stop)
+        if ($remainingFiles.Count -eq 0) {
+            Remove-Item -LiteralPath $sourceLocation -Force -ErrorAction Stop
+            Write-Host "$sourceLocation Completed Moving to $targetFolder"
+        }
+        else {
+            Write-Host "Leaving '$sourceLocation' because $($remainingFiles.Count) file(s) were not moved."
+        }
     }
     catch {
         $reason = $_.Exception.Message
-        Write-Warning "Failed to move '$sourceLocation' to '$monthDestination': $reason"
-        $failedFolders += [pscustomobject]@{
-            Folder      = $folder.Name
-            Source      = $sourceLocation
-            Destination = $targetFolder
-            Reason      = $reason
-        }
+        Write-Warning "Failed to process '$sourceLocation': $reason"
+        $null = $notMoved.Add([pscustomobject]@{ Path = $sourceLocation; Reason = $reason })
     }
-    Write-Host " "
 }
 
 if ($foldersToMove.Count -eq 0) {
     Write-Host "No camera folders matching YYYYMMDDHH were found."
 }
-elseif ($failedFolders.Count -gt 0) {
-    Write-Host "Folders not moved ($($failedFolders.Count)):"
-    foreach ($failedFolder in $failedFolders) {
-        Write-Host " - $($failedFolder.Folder): $($failedFolder.Reason)"
+elseif ($notMoved.Count -gt 0) {
+    Write-Host "Paths not moved ($($notMoved.Count)):"
+    foreach ($entry in $notMoved) {
+        Write-Host " - $($entry.Path): $($entry.Reason)"
     }
 }
 else {
